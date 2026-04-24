@@ -1,9 +1,9 @@
 import logging
-import random
 from typing import Dict, Any, Optional
 from .models import (
     SubTask, TaskGraph, TaskStatus, Message, MessageType
 )
+from .config import get_failure_config, FailureConfig
 
 logger = logging.getLogger(__name__)
 
@@ -11,9 +11,9 @@ logger = logging.getLogger(__name__)
 class Reviewer:
     AGENT_NAME = "reviewer"
 
-    def __init__(self):
+    def __init__(self, failure_config: FailureConfig = None):
         self.review_count = 0
-        self._reject_pattern: Dict[str, int] = {}
+        self._failure_config = failure_config or get_failure_config()
 
     def handle_message(self, msg: Message) -> Message:
         logger.info(f"[Reviewer] 收到消息: {msg.msg_type.value}")
@@ -82,17 +82,17 @@ class Reviewer:
 
     def _perform_review(self, task: SubTask, dependency_outputs: Dict[str, Any]) -> Dict[str, Any]:
         retry_count = task.metadata.get("retry_count", 0)
+        task_id = task.task_id
+        desc = task.description
 
-        if retry_count == 0:
-            if task.task_id in self._reject_pattern:
-                pass
-            else:
-                self._reject_pattern[task.task_id] = random.randint(0, 1)
-
-            if self._reject_pattern.get(task.task_id, 0) == 1:
-                if random.random() < 0.25:
-                    logger.info(f"[Reviewer] 模拟审查不通过（用于测试重试流程）")
-                    return self._generate_rejection(task)
+        if self._failure_config.should_reviewer_fail(task_id, retry_count, desc):
+            failure_reason = self._failure_config.get_reviewer_failure_reason(task_id)
+            logger.info(f"[Reviewer] 模拟审查不通过（用于测试重试流程）")
+            return {
+                "passed": False,
+                "feedback": failure_reason,
+                "details": {"simulated_rejection": True},
+            }
 
         checks = [
             self._check_task_description(task),
@@ -117,19 +117,6 @@ class Reviewer:
                 "feedback": feedback,
                 "details": details,
             }
-
-    def _generate_rejection(self, task: SubTask) -> Dict[str, Any]:
-        rejection_reasons = [
-            "产出内容不够完整，缺少关键信息",
-            "格式不符合预期规范，需要调整",
-            "与依赖任务的产出存在不一致",
-            "没有完全满足任务描述的所有要求",
-        ]
-        return {
-            "passed": False,
-            "feedback": random.choice(rejection_reasons),
-            "details": {"simulated_rejection": True},
-        }
 
     def _check_task_description(self, task: SubTask) -> Dict[str, Any]:
         check_name = "任务描述匹配检查"

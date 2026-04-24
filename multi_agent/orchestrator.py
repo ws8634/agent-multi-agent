@@ -1,13 +1,13 @@
 import logging
 import uuid
 from typing import Dict, Any, List, Optional
-from queue import Queue
 from .models import (
     TaskGraph, TaskStatus, Message, MessageType
 )
 from .planner import Planner
 from .executor import Executor
 from .reviewer import Reviewer
+from .config import FailureConfig, get_failure_config
 
 logger = logging.getLogger(__name__)
 
@@ -37,11 +37,13 @@ class Orchestrator:
     ORCHESTRATOR_NAME = "orchestrator"
     MAX_RETRIES = 3
 
-    def __init__(self):
+    def __init__(self, failure_config: FailureConfig = None):
+        self._failure_config = failure_config or get_failure_config()
+        
         self.message_bus = MessageBus()
         self.planner = Planner()
-        self.executor = Executor()
-        self.reviewer = Reviewer()
+        self.executor = Executor(self._failure_config)
+        self.reviewer = Reviewer(self._failure_config)
 
         self.message_bus.register_agent(Planner.AGENT_NAME, self.planner)
         self.message_bus.register_agent(Executor.AGENT_NAME, self.executor)

@@ -1,10 +1,10 @@
 import logging
 import time
-import random
 from typing import Dict, Any, List
 from .models import (
     SubTask, TaskGraph, TaskStatus, Message, MessageType
 )
+from .config import get_failure_config, FailureConfig
 
 logger = logging.getLogger(__name__)
 
@@ -12,9 +12,9 @@ logger = logging.getLogger(__name__)
 class Executor:
     AGENT_NAME = "executor"
 
-    def __init__(self):
+    def __init__(self, failure_config: FailureConfig = None):
         self.execution_count = 0
-        self._failure_pattern: Dict[str, int] = {}
+        self._failure_config = failure_config or get_failure_config()
 
     def handle_message(self, msg: Message) -> Message:
         logger.info(f"[Executor] 收到消息: {msg.msg_type.value}")
@@ -89,23 +89,16 @@ class Executor:
 
     def _simulate_execution(self, task: SubTask, dependency_outputs: Dict[str, Any]) -> Dict[str, Any]:
         retry_count = task.metadata.get("retry_count", 0)
-        desc_lower = task.description.lower()
+        task_id = task.task_id
+        desc = task.description
 
-        if retry_count == 0:
-            if task.task_id in self._failure_pattern:
-                pass
-            else:
-                self._failure_pattern[task.task_id] = random.randint(0, 1)
-
-            if self._failure_pattern.get(task.task_id, 0) == 0:
-                pass
-            else:
-                if random.random() < 0.3:
-                    logger.info(f"[Executor] 模拟第一次执行失败（用于测试重试流程）")
-                    return {
-                        "success": False,
-                        "error": self._generate_failure_reason(desc_lower)
-                    }
+        if self._failure_config.should_executor_fail(task_id, retry_count, desc):
+            failure_reason = self._failure_config.get_executor_failure_reason(task_id)
+            logger.info(f"[Executor] 模拟执行失败（用于测试重试流程）")
+            return {
+                "success": False,
+                "error": failure_reason
+            }
 
         time.sleep(0.5)
 
@@ -115,14 +108,6 @@ class Executor:
             "success": True,
             "result": result
         }
-
-    def _generate_failure_reason(self, desc_lower: str) -> str:
-        reasons = [
-            "执行过程中遇到未预期的错误，需要重新执行",
-            "输出格式不符合预期规范，需要调整",
-            "依赖数据引用有误，需要检查并重新执行",
-        ]
-        return random.choice(reasons)
 
     def _generate_mock_output(self, task: SubTask, dependency_outputs: Dict[str, Any]) -> Any:
         task_id = task.task_id
